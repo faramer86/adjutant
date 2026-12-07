@@ -20,9 +20,10 @@ work, cite PLINK 2:
     datasets. GigaScience 4.
 
 What is not upstream: the PGS evaluation numerics (`adjutant_pgs_eval.*`), the
-PGS harmonisation (`adjutant_pgs_match.*`), and the flags that drive them
-(`--give-best-pgs`, `--give-corr-matrix`, `--pgs-pheno-pairs`,
-`--score-partitions`, `--sscore`, `--pgs-model`, `--pgs-models-list`).
+PGS harmonisation (`adjutant_pgs_match.*`), the MHC interval table
+(`adjutant_mhc.*`), and the flags that drive them (`--give-best-pgs`,
+`--give-corr-matrix`, `--pgs-pheno-pairs`, `--score-partitions`, `--sscore`,
+`--pgs-model`, `--pgs-models-list`, `--exclude-mhc-*`, `--exclude-xmhc-*`).
 
 
 Licensing
@@ -45,3 +46,30 @@ Third-party code vendored unmodified, each under its own licence:
   libdeflate/         libdeflate — MIT; see libdeflate/COPYING
   include/SFMT.*      SIMD-oriented Fast Mersenne Twister — BSD 3-Clause
   include/LICENSE.QD  quad-double arithmetic — BSD 3-Clause
+
+
+Prebuilt binaries
+-----------------
+
+`adjutant-linux-x86_64-static`, published on the releases page, is statically
+linked and therefore redistributes the following. They are not present in this
+source tree; they come from the build host, and their notices are reproduced
+here because a binary distribution must carry them.
+
+  OpenBLAS — BSD 3-Clause (https://github.com/OpenMathLib/OpenBLAS)
+
+    Copyright (c) 2011-2014, The OpenBLAS Project
+
+  LAPACK / LAPACKE, as bundled by OpenBLAS — BSD 3-Clause with an added
+  patent/third-party-IP disclaimer (https://github.com/Reference-LAPACK/lapack)
+
+    Copyright (c) The University of Tennessee and The University of Tennessee
+    Research Foundation.  All rights reserved.
+    Copyright (c) The University of California Berkeley.  All rights reserved.
+    Copyright (c) The University of Colorado Denver.  All rights reserved.
+
+  libgfortran and libquadmath — GPL v3 with the GCC Runtime Library Exception,
+  which permits linking them into this program.
+
+The macOS binary links Accelerate.framework, which ships with the operating
+system and is not redistributed here.
