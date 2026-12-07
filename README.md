@@ -5,38 +5,32 @@
 ![platform: macOS | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
 ![derived from PLINK 2](https://img.shields.io/badge/derived%20from-PLINK%202.0-informational)
 
+**PLINK 2 cut down to polygenic scores, then extended.** One binary, no runtime
+dependencies, a familiar plink-style command line. It does three things:
+
+| | input | output |
+|---|---|---|
+| **[Scoring](#scoring)** | genotypes + weights | `.sscore` |
+| **[Evaluation](#evaluation)** | scores + a phenotype | `.best_pgs`, `.pgs_corr` |
+| **[Harmonisation](#harmonisation)** | weights + a `.bim` | `.matched` |
+
+`--score` output is byte-identical to stock PLINK 2, checked on every build.
+Most of the code is reduced PLINK 2, and [the credit belongs
+there](#licence-and-credit).
+
 > [!WARNING]
-> **Beta.** Adjutant is under active development and issues may arise. The
-> `--score` engine is unmodified upstream code, checked against stock plink2 on
-> every build, but the flags built on top of it are newer and less exercised in
-> the wild. Check your results, and please
-> [open an issue](https://github.com/faramer86/adjutant/issues) if something
-> looks wrong - the command line and the log are enough to act on.
-
-**Adjutant** began with a simple idea: reduce the **PLINK 2** codebase to the core functionality required for polygenic score (PGS) analysis, 
-then extend it with additional functions commonly needed in PGS experiments. 
-It can calculate, evaluate, harmonise, merge polygenic scores through a familiar plink–style command-line interface.
-It is distributed as a single binary with no runtime dependencies.
-It is quick, easy, with `--score` output byte-identical to stock PLINK 2.
-
-> **Most of this code is reduced [PLINK 2.0](https://github.com/chrchang/plink-ng)'s**,
-> and the credit belongs there. `adjutant` was made by deleting commands and reusing functions to create new functions, not by writing a scorer. 
-> If you find it useful, hit a star for this repository and cite PLINK 2 — see [NOTICE](NOTICE).
+> **Beta.** The `--score` engine is unmodified upstream code, but the flags built
+> on top of it are newer and less exercised. Check your results, and please
+> [open an issue](https://github.com/faramer86/adjutant/issues) if something looks
+> wrong — the command line and the log are enough to act on.
 
 ---
 
-## Build
+## Install
 
-```sh
-make release          # -> bin/adjutant
-```
+Download a binary. Neither needs anything installed:
 
-Needs a C++17 compiler, zlib, and a BLAS/LAPACK (Accelerate on macOS, OpenBLAS
-elsewhere). Everything else is vendored.
-
-Or take a pre-built binary. Neither needs anything installed:
-
-| platform | download |
+| platform | file |
 |---|---|
 | Linux x86-64 | [`adjutant-linux-x86_64-static`](https://github.com/faramer86/adjutant/releases/latest/download/adjutant-linux-x86_64-static) |
 | macOS Apple Silicon | [`adjutant-macos-arm64`](https://github.com/faramer86/adjutant/releases/latest/download/adjutant-macos-arm64) |
@@ -46,104 +40,75 @@ curl -LO https://github.com/faramer86/adjutant/releases/latest/download/adjutant
 chmod +x adjutant-linux-x86_64-static
 ./adjutant-linux-x86_64-static --version
 ```
----
+
+Or build it. Needs a C++17 compiler, zlib, and a BLAS/LAPACK (Accelerate on
+macOS, OpenBLAS elsewhere); everything else is vendored.
+
+```sh
+make release          # -> bin/adjutant
+```
 
 ## Quick start
 
-**Every example below runs against [`example/`](example/)** — a complete,
-committed set of working input files. Clone the repo and they run as written:
+Every example below runs as written from [`example/`](example/), a committed set
+of working inputs:
 
 ```sh
 cd example
+adjutant --bfile demo --score weights.txt 1 2 4 header-read --out result
 ```
 
-### The input files, and what each is for
+The numbers are **column positions in the weight file** — variant ID, effect
+allele, weight. `header-read` takes score names from the first line, so column 4
+comes out as `PGS_B`.
 
-| File | Needed by | Format |
+`result.sscore`:
+
+| FID | IID | ALLELE_CT | NAMED_ALLELE_DOSAGE_SUM | PGS_B_AVG |
+|---|---|---|---|---|
+| 0 | per0 | 80 | 34 | 0.01375 |
+| 0 | per1 | 80 | 34 | 0.0375 |
+
+The inputs, and what reads each:
+
+| file | flag | contents |
 |---|---|---|
-| `demo.bed/.bim/.fam` | `--bfile` | genotypes, PLINK 1 input files |
-| `demo.pgen/.pvar/.psam` | `--pfile` | genotypes, PLINK 2 input files |
-| `weights.txt` | `--score` | variant ID, effect allele, then one weight column per model |
-| `pheno.txt` | `--pheno` | `#IID` then one column per trait |
-| `covar.txt` | `--covar` | `#IID` then one column per covariate |
+| `demo.bed/.bim/.fam` | `--bfile` | genotypes, PLINK 1 |
+| `demo.pgen/.pvar/.psam` | `--pfile` | genotypes, PLINK 2 |
+| `weights.txt` | `--score` | variant ID, effect allele, one weight column per model |
+| `pheno.txt` | `--pheno` | `#IID`, then one column per trait |
+| `covar.txt` | `--covar` | `#IID`, then one column per covariate |
 | `partitions.txt` | `--score-partitions` | variant ID, then one 0/1 column per partition |
-| `pairs.txt` | `--pgs-pheno-pairs` | two columns: phenotype, PGS |
+| `pairs.txt` | `--pgs-pheno-pairs` | phenotype, PGS |
 | `target.bim` | `--bim` | the target's allele coding |
 | `published_pgs.txt` | `--pgs-model` | chr, pos, effect allele, other allele, beta, freq |
 | `demo.afreq` | `--read-freq` | allele frequencies |
 
-See [example/README.md](example/README.md) for how they were made.
+See [example/README.md](example/README.md) for how they were generated.
 
 ---
 
-## What it can do
+## Scoring
 
-**[I. Scoring](#i-scoring)** — genotypes + weights → `.sscore`
+### Several models in one pass
 
-- **[One model](#1-one-model)** — Apply a single weight file to a genotype fileset.
-- **[Several at once](#2-several-models-in-one-pass)** — Score any number of weight columns in a single pass, one output column per model (`--score-col-nums`).
-- **[Variant subsets](#3-split-a-model-into-partitions)** — Score chosen subsets of variants separately, alongside the unpartitioned total (`--score-partitions`).
-- **[Drop the MHC](#4-drop-the-mhc)** — Exclude the chromosome 6 MHC region, using coordinates matched to your genome build (`--exclude-mhc-*`).
-
-**[II. Evaluation](#ii-evaluation)** — scores + a phenotype → `.best_pgs`, `.pgs_corr`
-
-- **[Rank models](#1-rank-models-against-a-trait)** — Rank candidate scores by the R² each adds to a covariates-only null model (`--give-best-pgs`).
-- **[Case/control traits](#2-casecontrol-traits)** — Binary phenotypes are detected automatically and reported with odds ratios and AUC; `--prevalence` adds liability-scale R².
-- **[Correlate models](#3-correlation-matrix)** — Compute a Pearson correlation matrix across the scored models (`--give-corr-matrix`).
-- **[Chosen pairs only](#4-evaluate-only-certain-pairs)** — Restrict evaluation to named (phenotype, model) pairs instead of the full cross-product (`--pgs-pheno-pairs`).
-- **[One PGS, every trait](#5-evaluate-single-pgs-against-all-of-the-phenotypes)** — Evaluate a score against every phenotype in the file by omitting `--pheno-name`.
-- **[Reuse a score matrix](#6-use-a-score-matrix-you-already-have)** — Evaluate scores computed earlier, without reading genotypes again (`--sscore`).
-- **[Pin the columns](#8-pin-the-columns-and-their-positions)** — Name the `.best_pgs` columns and their order, so a position-based parser stays correct across versions (`--give-best-pgs cols=`).
-- **[Trim empty columns](#7-drop-the-columns-your-run-cannot-fill)** — Omit the `.best_pgs` columns a run cannot fill, which is 8 of 20 when every phenotype is quantitative (`--give-best-pgs no-na`).
-
-**[III. Harmonisation](#iii-harmonisation)** — weights + a `.bim` → `.matched`
-
-- **[Align a published PGS](#1-align-a-published-pgs-to-your-target-bim)** — Match a weight file to your target by position, flipping strand and negating effect sizes where required (`--pgs-model`).
-- **[Match on rsID](#2-matching-on-rsid-instead-of-position)** — Join on variant ID rather than position, so a difference in genome build does not prevent matching (the `id` keyword).
-- **[Rescue palindromes](#3-rescuing-strand-ambiguous-variants)** — Resolve strand-ambiguous A/T and C/G variants by comparing allele frequencies (`--resolve-ambiguous`).
-- **[Merge many models](#4-merging-several-models)** — Harmonise several models against one target and merge them into a single matrix (`--pgs-models-list`).
-
----
-
-## I. Scoring
-
-### 1) One model
-
-```sh
-adjutant --bfile demo --score weights.txt 1 2 5 header-read --out result
-```
-
-The numbers are **column positions in the weight file**: variant ID, effect
-allele, weight.
-
-```
---score <file> <id> <effect allele> <weight>
-```
-
-`header-read` takes score names from the first line.
-
-### 2) Several models in one pass
-
-If you have more than one PGS to score use `--score-col-nums`.
+`--score-col-nums` scores any number of weight columns at once, one output
+column per model.
 
 ```sh
 adjutant --bfile demo --score weights.txt 1 2 header-read \
          --score-col-nums 3-5 --out result
 ```
 
-`result.sscore`:
-
 | FID | IID | ALLELE_CT | NAMED_ALLELE_DOSAGE_SUM | PGS_A_AVG | PGS_B_AVG | PGS_C_AVG |
 |---|---|---|---|---|---|---|
 | 0 | per0 | 80 | 34 | -0.0175 | 0.01375 | 0.00125 |
 | 0 | per1 | 80 | 34 | -0.03 | 0.0375 | -0.01 |
-| 0 | per2 | 80 | 48 | -0.00375 | 0.02125 | -0.01375 |
 
-### 3) Split a model into partitions
+### Score variant subsets separately
 
-`--score-partitions` takes a 0/1 mask per variant and scores each subset
-separately in the same pass. A partition is any set of variants you want scored
-on its own; the file defines them, the header names them:
+`--score-partitions` takes a 0/1 mask per variant and scores each subset in the
+same pass. The file defines the subsets, the header names them:
 
 ```
 SNP    PART_A  PART_B
@@ -156,21 +121,21 @@ adjutant --bfile demo --score weights.txt 1 2 4 header-read \
          --score-partitions partitions.txt --out result
 ```
 
-| FID | IID | ALLELE_CT | NAMED_ALLELE_DOSAGE_SUM | PGS_B_AVG | PGS_B_PART_A_AVG | PGS_B_PART_B_AVG |
-|---|---|---|---|---|---|---|
-| 0 | per0 | 80 | 34 | 0.01375 | 0.0075 | 0.005 |
-| 0 | per1 | 80 | 34 | 0.0375 | 0.04 | 0.0525 |
-| 0 | per2 | 80 | 48 | 0.02125 | -0.0025 | 0.045 |
+| FID | IID | PGS_B_AVG | PGS_B_PART_A_AVG | PGS_B_PART_B_AVG |
+|---|---|---|---|---|
+| 0 | per0 | 0.01375 | 0.0075 | 0.005 |
+| 0 | per1 | 0.0375 | 0.04 | 0.0525 |
 
-`PGS_B_AVG` is the unpartitioned total. Each partition divides by **its own**
-variants' allele count, so partitions of different sizes stay comparable — and
-therefore do **not** sum to the total. `--score ... cols=+scoresums` gives sums, which do.
+Each partition divides by **its own** variants' allele count, so subsets of
+different sizes stay comparable — and therefore do **not** sum to the total.
+`--score ... cols=+scoresums` gives sums, which do.
 
-### 4) Drop the MHC
+### Drop the MHC
 
-Long-range LD and extreme polymorphism make the major histocompatibility complex (MHC) locus unlike the rest of the
-genome, so PGS work often excludes it. Pick the flag for **your data's build** -
-nothing auto-detects, and the wrong flag silently drops the wrong window:
+Long-range LD and extreme polymorphism make the MHC unlike the rest of the
+genome, so PGS work often excludes it. Pick the flag matching **your data's
+build**: nothing auto-detects, and the wrong flag silently drops the wrong
+window.
 
 | flag | region | chr6 interval |
 |---|---|---|
@@ -179,7 +144,7 @@ nothing auto-detects, and the wrong flag silently drops the wrong window:
 | `--exclude-xmhc-hg19` | extended MHC | 25,726,291 – 33,368,421 |
 | `--exclude-xmhc-hg38` | extended MHC | 25,726,063 – 33,400,644 |
 
-Bounds are inclusive. At most one flag per run.
+Bounds are inclusive; at most one flag per run.
 
 ```sh
 adjutant --bfile mhc --exclude-mhc-hg19 --score mhc_weights.txt 1 2 3 --out result
@@ -190,9 +155,9 @@ adjutant --bfile mhc --exclude-mhc-hg19 --score mhc_weights.txt 1 2 3 --out resu
 --score: 14 variants processed.
 ```
 
-It can be used for harmonisation step. 
-In this case flags apply to **both** the `.bim` and the weight file, so excluded variants are absent from
-the `.match_report` rather than reported as unmatched:
+These flags also work on the harmonisation route, where they apply to **both**
+the `.bim` and the weight file — excluded variants are absent from the
+`.match_report` rather than reported as unmatched.
 
 ```sh
 adjutant --bim mhc.bim --pgs-model mhc_pgs.txt 1 2 3 4 5 --exclude-xmhc-hg38 --out h
@@ -200,11 +165,12 @@ adjutant --bim mhc.bim --pgs-model mhc_pgs.txt 1 2 3 4 5 --exclude-xmhc-hg38 --o
 
 ---
 
-## II. Evaluation
+## Evaluation
 
-### 1) Rank models against a trait
+### Rank models against a trait
 
-You can provide several scores, a phenotype and covariates, and `--give-best-pgs` ranks them by the variance explained by PGS.
+`--give-best-pgs` fits each score against a phenotype and ranks them by the
+variance each adds over covariates alone.
 
 ```sh
 adjutant --bfile demo --score weights.txt 1 2 header-read --score-col-nums 3-5 \
@@ -214,35 +180,28 @@ adjutant --bfile demo --score weights.txt 1 2 header-read --score-col-nums 3-5 \
 
 `result.best_pgs`, sorted by `R2_INCR`:
 
-| PGS_ID | PHENO | TYPE | N | BETA | SE | P | R2_NULL | R2_FULL | R2_INCR | R2_INCR_L95 | R2_INCR_U95 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| PGS_B | HEIGHT | QT | 300 | 1.04992 | 0.133779 | 7.77127e-14 | 0.00186797 | 0.173792 | 0.171924 | 0.099872 | 0.254388 |
-| PGS_C | HEIGHT | QT | 300 | 0.0495218 | 0.147079 | 0.736581 | 0.00186797 | 0.00225011 | 0.000382137 | 0 | 0.0176273 |
-| PGS_A | HEIGHT | QT | 300 | 0.00247 | 0.147029 | 0.986608 | 0.00186797 | 0.00186892 | 9.51667e-07 | 0 | 0.0131051 |
+| PGS_ID | PHENO | TYPE | N | BETA | P | R2_NULL | R2_FULL | R2_INCR | R2_INCR_L95 |
+|---|---|---|---|---|---|---|---|---|---|
+| PGS_B | HEIGHT | QT | 300 | 1.04992 | 7.77127e-14 | 0.00186797 | 0.173792 | 0.171924 | 0.099872 |
+| PGS_C | HEIGHT | QT | 300 | 0.0495218 | 0.736581 | 0.00186797 | 0.00225011 | 0.000382137 | 0 |
+| PGS_A | HEIGHT | QT | 300 | 0.00247 | 0.986608 | 0.00186797 | 0.00186892 | 9.51667e-07 | 0 |
 
 `BETA` is per standard deviation of the score. Two models are fitted per row:
-phenotype on covariates alone (`R2_NULL`), then with the score added
-(`R2_FULL`). `R2_INCR` is the difference, which is what the ranking sorts on —
-`0.173792 − 0.00186797 = 0.171924`. `R2_NULL` is identical down the column
-because the null model does not involve the score; it moves only when the
-phenotype or the covariates change.
+the phenotype on covariates alone (`R2_NULL`), then with the score added
+(`R2_FULL`). `R2_INCR` is the difference and the sort key. `R2_NULL` is constant
+down the column because the null model does not involve the score.
 
-**The winner's `R2_INCR` is not an unbiased estimate of its performance.** The
-ranking picks the largest of N noisy numbers, so the top row is upward-biased by
-however much luck contributed — the smaller the gap between the leaders relative
-to the standard error, the larger that bias. It is a property of taking a
-maximum, not of the fit, so `R2_INCR_L95`/`_U95` do not correct for it either:
-they describe a model chosen in advance.
+> [!IMPORTANT]
+> **The winner's `R2_INCR` overstates its performance.** Ranking picks the
+> largest of N noisy numbers, so the top row is biased upward by however much
+> luck contributed. `R2_INCR_L95`/`_U95` do not correct for it — they describe a
+> model chosen in advance. The ranking itself is unaffected. To quote a number
+> for the winner, select on one subset of samples and report on another.
 
-Ranking itself is unaffected — every candidate is scored on the same samples
-with the same degrees of freedom. If you need a number to quote for the winner,
-select on one subset of samples and report on another.
+### Case/control traits
 
-### 2) Case/control traits
-
-Phenotype type provided via `--pheno-name` is detected automatically. 
-If it is binary trait add `--prevalence` to calcaulte liability-scale R².
-ROC AUC is caclulated automatically for case/control traits.
+Trait type is detected automatically. Case/control traits get an odds ratio and
+AUC; `--prevalence` adds liability-scale R².
 
 ```sh
 adjutant --bfile demo --score weights.txt 1 2 header-read --score-col-nums 3-5 \
@@ -250,31 +209,28 @@ adjutant --bfile demo --score weights.txt 1 2 header-read --score-col-nums 3-5 \
          --give-best-pgs --prevalence 0.05 --out result
 ```
 
-| PGS_ID | PHENO | TYPE | N | N_CASE | OR | P | R2_INCR | R2L_INCR | AUC_NULL | AUC_FULL |
-|---|---|---|---|---|---|---|---|---|---|---|
-| PGS_B | DISEASE | CC | 300 | 148 | 2.38262 | 7.76e-09 | 0.128126 | 0.108728 | 0.541474 | 0.701814 |
-| PGS_A | DISEASE | CC | 300 | 148 | 0.920839 | 0.478059 | 0.00167475 | 0.0014212 | 0.541474 | 0.540985 |
-| PGS_C | DISEASE | CC | 300 | 148 | 1.04041 | 0.732916 | 0.000387154 | 0.000328542 | 0.541474 | 0.54183 |
+| PGS_ID | PHENO | TYPE | N | N_CASE | OR | P | R2_INCR | R2L_INCR | AUC_FULL |
+|---|---|---|---|---|---|---|---|---|---|
+| PGS_B | DISEASE | CC | 300 | 148 | 2.38262 | 7.7551e-09 | 0.128126 | 0.108728 | 0.701814 |
+| PGS_A | DISEASE | CC | 300 | 148 | 0.920839 | 0.478059 | 0.00167475 | 0.0014212 | 0.540985 |
 
-### 3) Correlation matrix
+### Evaluate one score against every trait
 
-It is also possible to produce correlation matrix for used PGSs.
+Omit `--pheno-name` and every phenotype in the file is evaluated.
 
 ```sh
-adjutant --bfile demo --score weights.txt 1 2 header-read --score-col-nums 3-5 \
-         --give-corr-matrix --out result
+adjutant --bfile demo --score weights.txt 1 2 4 header-read \
+         --pheno pheno.txt --covar covar.txt --give-best-pgs --out result
 ```
 
-| ID | PGS_A | PGS_B | PGS_C |
-|---|---|---|---|
-| PGS_A | 1 | -0.0248890537084 | -0.0589350562717 |
-| PGS_B | -0.0248890537084 | 1 | -0.0752174055941 |
-| PGS_C | -0.0589350562717 | -0.0752174055941 | 1 |
+| PGS_ID | PHENO | TYPE | N | N_CASE | R2_INCR | P |
+|---|---|---|---|---|---|---|
+| PGS_B | HEIGHT | QT | 300 | NA | 0.171924 | 7.77127e-14 |
+| PGS_B | DISEASE | CC | 300 | 148 | 0.128126 | 7.7551e-09 |
 
-### 4) Evaluate only certain pairs
+### Evaluate only chosen pairs
 
-You can specify which phenotypes from `--pheno` should be used to evaluate each score. 
-Define the corresponding score–phenotype pairs in the file passed to `--pgs-pheno-pairs`:
+To avoid the full cross-product, name the (phenotype, PGS) pairs:
 
 ```
 # phenotype  PGS
@@ -287,47 +243,40 @@ adjutant --sscore result.sscore --pheno pheno.txt --covar covar.txt \
          --give-best-pgs --pgs-pheno-pairs pairs.txt --out result
 ```
 
-| PGS_ID | PHENO | N | R2_INCR | P |
-|---|---|---|---|---|
-| PGS_B | HEIGHT | 300 | 0.171924 | 7.77e-14 |
-| PGS_B | DISEASE | 300 | 0.128126 | 7.76e-09 |
+Two rows instead of six. An unknown name is an error, not a silently dropped row.
 
-Two rows instead of six. An unknown name is an error, not a silently dropped
-row.
-
-### 5) Evaluate single PGS against all of the phenotypes
-
-Sometimes you have only single PGS and you need to evalaute it agains all of the phenotypes in `--pheno`.
+### Correlate the models
 
 ```sh
-adjutant --bfile demo --score weights.txt 1 2 4 header-read \
-         --pheno pheno.txt --covar covar.txt --give-best-pgs --out result
+adjutant --bfile demo --score weights.txt 1 2 header-read --score-col-nums 3-5 \
+         --give-corr-matrix --out result
 ```
 
-| PGS_ID | PHENO | TYPE | N | N_CASE | R2_INCR | R2_INCR_L95 | P |
-|---|---|---|---|---|---|---|---|
-| PGS_B | HEIGHT | QT | 300 | NA | 0.171924 | 0.099872 | 7.77127e-14 |
-| PGS_B | DISEASE | CC | 300 | 148 | 0.128126 | 0.0649802 | 7.7551e-09 |
+| ID | PGS_A | PGS_B | PGS_C |
+|---|---|---|---|
+| PGS_A | 1 | -0.0248890537084 | -0.0589350562717 |
+| PGS_B | -0.0248890537084 | 1 | -0.0752174055941 |
 
-### 6) Use a score matrix you already have
+### Reuse a score matrix
 
-Sometimes you already have a `.sscore` from a previous run, or from plink2 or adjutant, and want to skip the scoring step.
-`--sscore` takes any `.sscore` from plink2 or adjutant, and needs no genotypes:
+`--sscore` evaluates any `.sscore` from plink2 or adjutant, reading no genotypes.
 
 ```sh
 adjutant --sscore result.sscore --pheno pheno.txt --covar covar.txt \
          --give-best-pgs --out ranked
 ```
 
-### 7) Drop the columns your run cannot fill
+### Control the output columns
 
-`.best_pgs` always has 20 columns, eight of which describe binary traits. A run
-where every phenotype is quantitative fills all eight with `NA`, so roughly two
-fifths of the file carries nothing. `no-na` omits them:
+`.best_pgs` has 20 columns, eight of which describe binary traits. Two modifiers
+change that, and they are alternatives:
+
+**`no-na`** drops the columns the run cannot fill. A quantitative-only run leaves
+all eight empty, so this removes them:
 
 ```sh
-adjutant --sscore result.sscore --pheno metabolites.txt --covar covar.txt \
-         --give-best-pgs no-na --out ranked
+adjutant --sscore result.sscore --pheno pheno.txt --pheno-name HEIGHT \
+         --covar covar.txt --give-best-pgs no-na --out ranked
 ```
 
 | dropped | when |
@@ -335,21 +284,11 @@ adjutant --sscore result.sscore --pheno metabolites.txt --covar covar.txt \
 | `N_CASE`, `OR`, `AUC_NULL`, `AUC_FULL`, `AUC_INCR` | no phenotype is case/control |
 | `R2L_INCR`, `R2L_INCR_L95`, `R2L_INCR_U95` | that, or `--prevalence` is absent |
 
-The rule is the configuration, not the data. A column is dropped because the run
-cannot populate it, not because its values happened to come out `NA`, so the
-column set follows from the command line alone and two runs over the same cohort
-always produce the same layout. A column left empty because every fit failed to
-converge is therefore kept.
+The rule is the configuration, not the data, so the same command always yields
+the same layout. One binary phenotype anywhere keeps the case/control columns
+for every row.
 
-One binary phenotype anywhere keeps the case/control columns for every row,
-including the quantitative ones, where they stay `NA`. A column set that varied
-from row to row would not be a table.
-
-### 8) Pin the columns, and their positions
-
-`no-na` decides the layout for you, which is convenient to read and awkward to
-parse: the column set depends on the run. `cols=` inverts that — you name the
-columns and they come out in the order you named them:
+**`cols=`** names the columns and their order:
 
 ```sh
 adjutant --sscore result.sscore --pheno pheno.txt --covar covar.txt \
@@ -360,28 +299,17 @@ adjutant --sscore result.sscore --pheno pheno.txt --covar covar.txt \
 |---|---|---|---|
 | PGS_B | HEIGHT | 0.171924 | 7.77127e-14 |
 
-**This is how to make a positional parser safe.** `$3` is `R2_INCR` because you
-put it there, and no future version of adjutant can move it — adding a column
-changes the default layout, never a named one. Without `cols=`, index by name
-off the header line instead; `.best_pgs` has lost and gained columns before and
-will again.
-
-An unknown or repeated name is a parse error, raised before any genotype is
-read. The names are the header's, without the leading `#`:
-
-```
-PGS_ID PHENO TYPE N N_CASE BETA OR SE P R2_NULL R2_FULL
-R2_INCR R2_INCR_L95 R2_INCR_U95 R2L_INCR R2L_INCR_L95 R2L_INCR_U95
-AUC_NULL AUC_FULL AUC_INCR
-```
-
-`cols=` and `no-na` are alternatives; give one or the other.
+**Use this if you parse by column position.** `$3` is `R2_INCR` because you put
+it there, and no later version can move it — adding a column changes the default
+layout, never a named one. Otherwise index by name off the header line.
+An unknown or repeated name is a parse error. Valid names are the header's,
+without the leading `#`.
 
 ---
 
-## III. Harmonisation
+## Harmonisation
 
-### 1) Align a published PGS to your target .bim
+### Align a published PGS to your .bim
 
 A published PGS rarely uses your dataset's allele coding. `--pgs-model` aligns
 it, reimplementing [`bigsnpr::snp_match()`](https://github.com/privefl/bigsnpr/blob/master/R/snp_match.R).
@@ -390,7 +318,8 @@ it, reimplementing [`bigsnpr::snp_match()`](https://github.com/privefl/bigsnpr/b
 adjutant --bim target.bim --pgs-model published_pgs.txt 1 2 3 4 5 --out harmonised
 ```
 
-The five numbers are the columns holding (1) chromosome, (2) position, (3) effect allele, (4) other allele and (5) weight.
+The five numbers are the columns holding chromosome, position, effect allele,
+other allele and weight.
 
 ```
 --pgs-model: 40 source variants, 40 found in the .bim by position.
@@ -398,14 +327,16 @@ The five numbers are the columns holding (1) chromosome, (2) position, (3) effec
 --pgs-model: 26 matched (8 strand-flipped, 10 reversed), 0 unmatched on alleles.
 ```
 
-`harmonised.matched` is the output, with the target's coordinates and alleles, and the weight reoriented to the target's effect allele:
+`harmonised.matched` carries the target's coordinates and alleles, with each
+weight reoriented onto the target's effect allele:
+
 | CHR | POS | ID | A1 | A2 | BETA |
 |---|---|---|---|---|---|
 | 1 | 2 | snp2 | A | G | 0.4 |
 | 1 | 3 | snp3 | T | C | 0.4 |
 | 1 | 4 | snp4 | C | T | -0.1 |
 
-It feeds straight back into `--score`, with `ID` in column 3, `A1` in 4 and `BETA` in 6:
+It feeds straight back into `--score` — `ID` in column 3, `A1` in 4, `BETA` in 6:
 
 ```sh
 adjutant --bfile demo --score harmonised.matched 3 4 6 header-read --out result
@@ -420,35 +351,37 @@ adjutant --bfile demo --score harmonised.matched 3 4 6 header-read --out result
 | `FLIPPED` | 8 | opposite strand |
 | `AMBIGUOUS` | 14 | A/T or C/G — strand undecidable, dropped |
 
-**Weights must be betas.** Negating an odds ratio is meaningless; adjutant warns
-if every weight is positive with mean in [0.5, 2.0].
+> [!WARNING]
+> **Weights must be betas.** Negating an odds ratio is meaningless. Adjutant
+> warns if every weight is positive with a mean in [0.5, 2.0].
 
-### 2) Matching on rsID instead of position
+### Match on rsID instead of position
 
-If the weight file and your target come from **different genome builds**,
-`chr:pos` matching finds nothing. A leading `id` joins on the variant ID
-instead. Sometimes it is useful if you use [PRS-CS](https://github.com/getian107/PRScs):
+When the weight file and your target come from **different genome builds**,
+`chr:pos` matching finds nothing. A leading `id` joins on variant ID instead —
+useful with [PRS-CS](https://github.com/getian107/PRScs) output.
 
 ```sh
 adjutant --bim target.bim --pgs-model pgs_rsid.txt id 1 4 5 6 --out harmonised
 ```
 
-Note `id` flag, then the column numbers: 1 for ID, 4 for effect allele, 5 for other allele, 6 for weight.
-Chromosome and position go unused.
+After `id`, the columns are ID, effect allele, other allele, weight. Chromosome
+and position go unused.
 
 > [!IMPORTANT]
-> **This trades a build problem for an rsID-versioning one.** 
-> Because rsIDs can be merged or retired, source and target files based on different dbSNP releases may fail to match (or may incorrectly match) variants. 
-> Unlike a genome-build mismatch, this issue cannot be detected from genomic coordinates because coordinates are not used in the comparison.
-> Adjutant therefore reports the match rate for every run.
+> **This trades a build problem for an rsID-versioning one.** rsIDs get merged
+> and retired, so files built against different dbSNP releases may fail to match
+> — or match the wrong variant. Unlike a build mismatch it cannot be caught from
+> coordinates, because coordinates are not compared. Adjutant reports the match
+> rate on every run; a low one is the signal.
 
-### 3) Rescuing strand-ambiguous variants
+### Rescue strand-ambiguous variants
 
 A/T and C/G variants look the same on either strand. Given frequencies from a
-**comparable ancestry** on both sides, `--resolve-ambiguous` resolves them.
-GWAS summary statistics often carry a frequency column, and the target's allele frequencies can be read from a `.afreq` file. 
-The two frequencies must be **both below 0.4 or both above 0.6** to reliably call the strand; otherwise the variant is dropped. 
-The target's frequency is in column 6 of the weight file, and the source frequency is in the `.afreq` file.
+**comparable ancestry** on both sides, `--resolve-ambiguous` resolves them: the
+source frequency from the weight file's sixth column, the target's from
+`--read-freq`. Both must be below 0.4 or both above 0.6, otherwise the variant
+is dropped rather than guessed.
 
 ```sh
 adjutant --bim target.bim --pgs-model published_pgs.txt 1 2 3 4 5 6 \
@@ -461,41 +394,22 @@ adjutant --bim target.bim --pgs-model published_pgs.txt 1 2 3 4 5 6 \
 --pgs-model: 37 matched (8 strand-flipped, 13 reversed), 0 unmatched on alleles.
 ```
 
-26 matched becomes 37. The 3 left over have a MAF too near 0.5 to call and are
-refused rather than guessed.
+26 matched becomes 37; the 3 left over sit too near MAF 0.5 to call.
 
-### 4) Merging several models
+### Merge several models
 
-Sometimes you have several published models for the same trait or just numerous of them, and you want to score them in one batch.
+`--pgs-models-list` harmonises several models against the **same** target and
+merges them into one matrix — one column per model, one row per variant matched
+by at least one.
 
-`--pgs-models-list` harmonises several published models against the **same**
-target and merges them into one matrix - one column per model, one row per
-variant matched by at least one of them.
+Pass a text file listing the weight files, one per line. **Absolute paths are
+the safe choice**: a relative path resolves against the directory you run from,
+not the directory the list lives in. Blank lines and `#` comments are skipped.
+Each column takes its name from the file's basename up to the first dot, so
+`PGS000123.txt.gz` becomes `PGS000123`; two paths yielding one name is an error.
 
-Give it a text file listing the weight files, one per line. **Absolute paths
-are the safe choice** — a relative path resolves against the directory you run
-from, not the directory the list lives in:
-
-```
-/data/pgs/pgs_alpha.txt
-/data/pgs/pgs_beta.txt
-```
-
-Relative paths work too, and `example/models.txt` uses them so it runs from
-`example/`.
-
-Blank lines and `#` comments are skipped. Each column takes its name from the
-file's basename up to the first dot, so `PGS000123.txt.gz` becomes `PGS000123`;
-two paths yielding the same name is an error.
-
-Every model must use the **same column layout**; the five indices apply to all
-of them:
-
-```
-chr  pos  effect_allele  other_allele  beta
-1    14   T              C             -0.50
-1    15   G              T             0.20
-```
+Every model must share the **same column layout** — the five indices apply to
+all of them.
 
 ```sh
 adjutant --bim target.bim --pgs-models-list models.txt 1 2 3 4 5 --out merged
@@ -507,86 +421,84 @@ adjutant --bim target.bim --pgs-models-list models.txt 1 2 3 4 5 --out merged
 --pgs-models-list: 2 models, 26 variants in the union.
 ```
 
-`merged.matched` is directly usable as a `--score` input:
+`merged.matched` is directly usable as a `--score` input. A model that does not
+carry a variant gets `0`, not a missing value:
 
-| ID | A1 | pgs_alpha | pgs_beta |
-|---|---|---|---|
-| snp2 | A | 0.4 | **0** |
-| snp14 | C | -0.4 | 0.5 |
-| snp19 | T | **0** | 0.4 |
+| CHR | POS | ID | A1 | A2 | pgs_alpha | pgs_beta |
+|---|---|---|---|---|---|---|
+| 1 | 2 | snp2 | A | G | 0.4 | **0** |
+| 1 | 14 | snp14 | C | T | -0.4 | 0.5 |
+| 1 | 19 | snp19 | T | G | **0** | 0.4 |
 
-A model that does not carry a variant gets `0`, not a missing value. 
+**Models are harmonised before merging.** Two models can name opposite effect
+alleles for the same variant; merging raw weight files on variant ID would put
+one column's beta on the wrong allele, and nothing downstream would notice.
+`merged.match_report` shows the reorientation:
 
-**Adjutant harmonises models before merging.** Two models can name opposite
-effect alleles for the same variant; merging raw weight files on variant ID
-would put one column's beta on the wrong allele, and nothing downstream would
-notice. `merged.match_report` shows the reorientation:
-
-| #MODEL | CHR | POS | SRC_EFFECT | SRC_OTHER | SRC_BETA | STATUS | BIM_ID | OUT_A1 | OUT_BETA |
+| #MODEL | SRC_CHR | SRC_POS | SRC_EFFECT | SRC_OTHER | SRC_BETA | STATUS | BIM_ID | OUT_A1 | OUT_BETA |
 |---|---|---|---|---|---|---|---|---|---|
 | pgs_beta | 1 | 14 | T | C | -0.5 | **REVERSED** | snp14 | C | **0.5** |
 
-`pgs_beta` measured its effect on `T`, the target's A1 is `C`, so the weight is
-re-expressed as `+0.5` on `C`. Every column in `.matched` is against the same
-A1, which is what makes them comparable.
+`pgs_beta` measured its effect on `T`; the target's A1 is `C`, so the weight is
+re-expressed as `+0.5` on `C`. Every column is then against the same A1, which
+is what makes them comparable.
 
-> [!NOTE]
-> **Reorienting a weight shifts absolute scores by a constant.** For a biallelic
-> variant `dosage(other) = 2 − dosage(effect)`, so
->
-> `β · dosage(effect) = 2β − β · dosage(other)`
->
-> Writing `−β` against the other allele reproduces the original contribution
-> **minus `2β`** — over the reversed variants, one constant identical for every
-> sample. Anything fitted with an intercept absorbs it, so **rankings,
-> correlations, R² and regression coefficients are unchanged**; only raw
-> `SCORE_SUM` moves. On 5 variants at |β| = 0.4, every sample's sum differed by
-> exactly `4.0` (= 2 × 0.4 × 5), `r = 1.0` across 200 samples.
->
-> Exact for **additive** models only. Dominant and recessive effect types break
-> the identity, so tools supporting them must split a model set across files
-> instead of reorienting it; adjutant is additive-only, so one merged file
-> always suffices.
->
-> If you need the raw sums themselves, for example to compare with scores
-> computed elsewhere from the published model, the `keep-allele` modifier
-> avoids the shift. See the next section.
+<details>
+<summary><b>Reorienting a weight shifts raw score sums by a constant</b> — harmless for ranking, relevant if you compare absolute sums</summary>
 
-### 5) Keeping each model's own effect allele
+For a biallelic variant `dosage(other) = 2 − dosage(effect)`, so
 
-`keep-allele`, after the column numbers, skips the reorientation. Each weight
-stays on the source's own effect allele, at its own sign, so a harmonised file
-scores exactly as the published model does:
+`β · dosage(effect) = 2β − β · dosage(other)`
+
+Writing `−β` against the other allele reproduces the original contribution
+**minus `2β`** — one constant, identical for every sample. Anything fitted with
+an intercept absorbs it, so **rankings, correlations, R² and regression
+coefficients are unchanged**; only raw `SCORE_SUM` moves. Measured on 5 variants
+at |β| = 0.4, every sample's sum differed by exactly `4.0` (= 2 × 0.4 × 5), with
+`r = 1.0` across 200 samples.
+
+This is exact for **additive** models only. Dominant and recessive effect types
+break the identity; adjutant is additive-only, so one merged file always
+suffices.
+
+If you need the raw sums themselves, `keep-allele` avoids the shift entirely.
+
+</details>
+
+### Keep each model's own effect allele
+
+`keep-allele`, placed after the column numbers, skips the reorientation. Each
+weight stays on the source's own effect allele at its own sign, so a harmonised
+file scores exactly as the published model does.
 
 ```sh
 adjutant --bim target.bim --pgs-models-list models.txt 1 2 3 4 5 keep-allele --out kept
 ```
 
 It works the same on `--pgs-model`, with `id` matching, and after the optional
-sixth (frequency) column.
+sixth frequency column.
 
 After a strand flip the weight is written on the complement of the source's
-allele, which is the allele the target carries. In `.match_report`, `STATUS`
-still says `REVERSED` or `FLIPPED`, so the quality of each match stays visible,
-and `OUT_A1`/`OUT_BETA` show what was written.
+allele — the allele the target carries. `STATUS` still reports `REVERSED` or
+`FLIPPED`, so match quality stays visible, and `OUT_A1`/`OUT_BETA` show what was
+written.
 
-With `--pgs-models-list`, two models can name opposite effect alleles for one
-variant. That variant then gets one row per allele, with `0` under the models
-that use the other one. Rows where the models agree stay merged:
+Two models can name opposite effect alleles for one variant. That variant then
+gets one row per allele, with `0` under the models using the other one; rows
+where the models agree stay merged:
 
-| ID | A1 | A2 | pgs_alpha | pgs_beta |
-|---|---|---|---|---|
-| snp2 | A | G | 0.4 | 0 |
-| snp14 | C | T | -0.4 | **0** |
-| snp14 | **T** | C | **0** | **-0.5** |
-| snp19 | T | G | 0 | 0.4 |
+| CHR | POS | ID | A1 | A2 | pgs_alpha | pgs_beta |
+|---|---|---|---|---|---|---|
+| 1 | 2 | snp2 | A | G | 0.4 | 0 |
+| 1 | 14 | snp14 | C | T | -0.4 | **0** |
+| 1 | 14 | snp14 | **T** | C | **0** | **-0.5** |
+| 1 | 19 | snp19 | T | G | 0 | 0.4 |
 
 ```
---pgs-models-list: 2 models, 26 variants in the union.
 --pgs-models-list: 1 variant written once per allele, where models name different effect alleles.
 ```
 
-`--score` takes a variant listed once per allele, just as stock plink2 does, and
+`--score` accepts a variant listed once per allele, as stock plink2 does, and
 each column gives exactly the sum its model gives on its own.
 
 ---
@@ -595,7 +507,7 @@ each column gives exactly the sum its model gives on its own.
 
 ### `.sscore`
 
-| Column | Meaning |
+| column | meaning |
 |---|---|
 | `IID` (and `FID`) | sample identifiers |
 | `ALLELE_CT` | non-missing allele count behind the score |
@@ -607,7 +519,7 @@ each column gives exactly the sum its model gives on its own.
 
 20 columns, the same set for both trait types.
 
-| Column | Meaning |
+| column | meaning |
 |---|---|
 | `PGS_ID`, `PHENO` | which model, which phenotype |
 | `TYPE` | `QT` or `CC` |
@@ -622,21 +534,19 @@ each column gives exactly the sum its model gives on its own.
 
 `R2_INCR` is **observed-scale for both trait types** — for case/control it comes
 from an OLS fit on the 0/1 outcome, not a pseudo-R² of the logistic fit, because
-that is what the liability transform assumes.
-
-Non-converged rows sort last, `NA` in every numeric field.
+that is what the liability transform assumes. Non-converged rows sort last, `NA`
+in every numeric field.
 
 ---
 
-## Checking a build
+## Verifying a build
 
 `--score` output is **byte-identical to stock plink2**. That is the design
-contract, and why the build uses `-ffp-contract=off`: the flag stops the compiler
-fusing multiply-add in the scoring dot product, which keeps `-O3` identical to
-`-O2` and to upstream.
+contract, and why the build uses `-ffp-contract=off`: it stops the compiler
+fusing multiply-add in the scoring dot product, keeping `-O3` identical to `-O2`
+and to upstream.
 
-You need not take that on trust. If you have plink2 installed, check against
-your own data:
+Check it against your own data:
 
 ```sh
 plink2   --bfile mydata --score w.txt 1 2 header-read --out ref
@@ -646,18 +556,19 @@ diff ref.sscore mine.sscore        # expected: no output
 
 ---
 
-## Provenance and licence
+## Licence and credit
 
-Derived from `PLINK v2.0.0-a.7.1.a`. The scoring engine, the `.pgen`/`.pvar`/
-`.psam` readers, the filters, and the text and compression layers are upstream
-code, modified little or not at all.
+**Most of this is reduced [PLINK 2.0](https://github.com/chrchang/plink-ng)
+code, and the credit belongs there.** Adjutant was made by deleting commands and
+reusing functions, not by writing a scorer. Derived from `PLINK v2.0.0-a.7.1.a`;
+the scoring engine, the `.pgen`/`.pvar`/`.psam` readers, the filters and the text
+and compression layers are upstream, modified little or not at all.
 
-- **[LICENSE](LICENSE)** — GPL v3, the application.
+- **[LICENSE](LICENSE)** — GPL v3, the application
 - **[LICENSE.LESSER](LICENSE.LESSER)** — LGPL v3, the libraries under `include/`
-  that upstream ships separately.
-- **[NOTICE](NOTICE)** — full attribution and the vendored third-party licences.
+- **[NOTICE](NOTICE)** — full attribution and vendored third-party licences
 
-Cite PLINK 2:
+If you find adjutant useful, star the repository and cite PLINK 2:
 
 > Chang CC, Chow CC, Tellier LCAM, Vattikuti S, Purcell SM, Lee JJ (2015)
 > Second-generation PLINK: rising to the challenge of larger and richer
